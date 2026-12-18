@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   build:
+    name: Build Husk for iOS
     runs-on: macos-15
     timeout-minutes: 350
 
@@ -18,25 +19,29 @@ jobs:
 
       - name: Install dependencies
         run: |
-          brew update
-          brew install meson ninja pkg-config xcodegen qemu
+          brew install meson ninja pkg-config python3 xcodegen qemu
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
 
-      - name: Build Husk
+      - name: Check source
         run: |
+          test -f scripts/ci_build.sh
+          test -f scripts/package_ipa.sh
           chmod +x scripts/*.sh
+
+      - name: Build Husk IPA and TIPA
+        run: |
           ./scripts/ci_build.sh build/Husk.ipa
 
-      - name: Upload build artifacts
-        if: always()
+      - name: Upload IPA files
         uses: actions/upload-artifact@v4
         with:
           name: Husk-IPA
           path: |
-            build/
-          if-no-files-found: warn
+            build/Husk.ipa
+            build/Husk.tipa
+          if-no-files-found: error
           retention-days: 7
