@@ -67,8 +67,14 @@ jobs:
           key: staged-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/sources.sh', 'scripts/build_ios.sh', 'scripts/build_angle_ios.sh', 'scripts/build_gpu_ios.sh', 'scripts/build_moltenvk_ios.sh', 'scripts/integrate_husk.sh', 'patches/**') }}
 
       - name: Install dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: |
-          brew install meson ninja pkg-config python3 xcodegen qemu
+          # qemu is NOT installed here on purpose: qemu-img is only needed by
+          # the guest-image maintenance scripts, and Homebrew has no Intel
+          # bottle for it (it would build QEMU from source for an hour).
+          brew install meson ninja pkg-config python3 xcodegen
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
