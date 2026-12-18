@@ -71,21 +71,41 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: |
-          # Only install what the runner image does not already ship.
-          # qemu is NOT installed here on purpose: qemu-img is only needed by
-          # the guest-image maintenance scripts, and Homebrew would compile it
-          # from source (no bottle on Intel x86_64, which Homebrew no longer
-          # supports). arm64 runners already ship ninja, pkg-config, python3
-          # and Rust, so only meson + xcodegen are normally installed here.
-          missing=()
-          command -v meson >/dev/null 2>&1 || missing+=(meson)
-          command -v ninja >/dev/null 2>&1 || missing+=(ninja)
-          command -v pkg-config >/dev/null 2>&1 || missing+=(pkgconf)
-          command -v python3 >/dev/null 2>&1 || missing+=(python3)
-          command -v xcodegen >/dev/null 2>&1 || missing+=(xcodegen)
-          if [ "${#missing[@]}" -gt 0 ]; then
-            brew install "${missing[@]}"
+          # Homebrew no longer ships x86_64 bottles on the Intel runner, so a
+          # `brew install meson` rebuilds openssl/python from source (10+ min).
+          # Both macOS runner images already ship ninja, pkg-config and python3;
+          # install meson into a venv and xcodegen from its official universal
+          # release into $HOME/.local, avoiding Homebrew entirely.
+          export PATH="$HOME/.local/bin:$PATH"
+          if [ -d "$HOME/.local/meson-venv/bin" ]; then
+            export PATH="$HOME/.local/meson-venv/bin:$PATH"
           fi
+
+          if ! command -v meson >/dev/null 2>&1 || ! command -v ninja >/dev/null 2>&1; then
+            python3 -m venv "$HOME/.local/meson-venv"
+            "$HOME/.local/meson-venv/bin/python" -m pip install --quiet --upgrade meson ninja
+            echo "$HOME/.local/meson-venv/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.local/meson-venv/bin:$PATH"
+          fi
+
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            tmp="$(mktemp -d)"
+            curl -fL --retry 3 --retry-delay 5 -o "$tmp/xcodegen.zip" \
+              https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+            unzip -q "$tmp/xcodegen.zip" -d "$tmp"
+            PREFIX="$HOME/.local" bash "$tmp/xcodegen/install.sh" "$HOME/.local"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
+
+          if ! command -v pkg-config >/dev/null 2>&1; then
+            brew install pkgconf
+          fi
+
+          echo "meson:    $(command -v meson || true) $(meson --version 2>/dev/null || true)"
+          echo "ninja:    $(command -v ninja || true) $(ninja --version 2>/dev/null || true)"
+          echo "xcodegen: $(command -v xcodegen || true) $(xcodegen --version 2>/dev/null || true)"
+          echo "pkgconf:  $(command -v pkg-config || true) $(pkg-config --version 2>/dev/null || true)"
+          echo "python3:  $(command -v python3 || true) $(python3 --version 2>/dev/null || true)"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
