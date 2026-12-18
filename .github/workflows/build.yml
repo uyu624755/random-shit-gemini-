@@ -40,7 +40,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: prebuilt
-          key: husk-prebuilt-upstream-3.4-v2
+          key: husk-prebuilt-upstream-3.4-v3
 
       # The native stack in the upstream Husk 3.4 release IPA (QEMU, ANGLE, MoltenVK,
       # libhuskps4) matches this fork's sources: the only source changes since 3.4
@@ -64,6 +64,7 @@ jobs:
             "Payload/Husk.app/vmlinuz-virt" \
             "Payload/Husk.app/initramfs-virt" \
             "Payload/Husk.app/edk2-aarch64-code.fd" \
+            "Payload/Husk.app/default.metallib" \
             -d prebuilt
           extract="$RUNNER_TEMP/upstream-3.4-extract"
           rm -rf "$extract"
@@ -127,6 +128,7 @@ jobs:
           cp -R prebuilt/android-system build/android-system
           cp -R prebuilt/java-runtime build/java-runtime
           cp -f prebuilt/vmlinuz-virt prebuilt/initramfs-virt prebuilt/edk2-aarch64-code.fd guests/phase0/
+          cp -f prebuilt/default.metallib src/app/Husk/Resources/default.metallib
           cp -f prebuilt/pc-bios/efi-*.rom prebuilt/pc-bios/pxe-*.rom third_party/build/qemu-10.0.12-utm/pc-bios/
           bzip2 -c prebuilt/edk2-aarch64-code.fd > third_party/build/qemu-10.0.12-utm/pc-bios/edk2-aarch64-code.fd.bz2
           ls -lh build/ios-arm64/lib build/ios-arm64/sysroot/lib

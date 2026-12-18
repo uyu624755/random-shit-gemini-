@@ -34,6 +34,10 @@ targets:
       - path: Husk
         excludes:
           - "Resources/**"
+          # Shaders.metal is identical to upstream 3.4; CI stages the upstream
+          # prebuilt default.metallib into Resources instead, because the
+          # Intel macOS 26 runner has no Metal Toolchain component.
+          - "Shaders.metal"
       # NOT `type: folder`: a folder reference copies the directory itself into the
       # bundle, and Bundle.path(forResource:ofType:) does not search subdirectories,
       # so the script would be present but unfindable at runtime.
