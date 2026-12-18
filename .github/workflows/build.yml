@@ -6,7 +6,7 @@ on:
       runner:
         description: 'macOS runner label'
         required: false
-        default: 'macos-26'
+        default: 'macos-26-intel'
         type: choice
         options:
           - macos-26
@@ -20,8 +20,8 @@ permissions:
 
 jobs:
   build:
-    name: Build Husk for iOS (${{ inputs.runner || 'macos-26' }})
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    name: Build Husk for iOS (${{ inputs.runner || 'macos-26-intel' }})
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 350
 
     steps:
@@ -65,6 +65,44 @@ jobs:
             build/stamps
             guests/phase0
           key: staged-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/sources.sh', 'scripts/build_ios.sh', 'scripts/build_angle_ios.sh', 'scripts/build_gpu_ios.sh', 'scripts/build_moltenvk_ios.sh', 'scripts/integrate_husk.sh', 'patches/**') }}
+
+      - name: Restore prebuilt PS4 layer and runtime data
+        id: cache-prebuilt
+        uses: actions/cache/restore@v4
+        with:
+          path: prebuilt
+          key: husk-prebuilt-upstream-3.4-v1
+
+      # libhuskps4.dylib is built from the private Bachata-S4/husk-fex trees
+      # (scripts/build_ps4_ios.sh), which are not available on CI. The upstream
+      # Husk 3.4 release IPA ships the same ABI-compatible module plus the
+      # prebuilt Android system files and Java runtime that the optional local
+      # scripts would otherwise produce. Download the release IPA once and cache
+      # the few needed pieces.
+      - name: Fetch prebuilt PS4 layer and runtime data
+        if: steps.cache-prebuilt.outputs.cache-hit != 'true'
+        run: |
+          ipa="$RUNNER_TEMP/upstream-Husk-3.4.ipa"
+          curl -fL --retry 3 --retry-delay 5 -o "$ipa" \
+            https://github.com/Leviidev/Husk/releases/download/3.4/Husk.ipa
+          rm -rf prebuilt
+          mkdir -p prebuilt
+          unzip -j -o "$ipa" "Payload/Husk.app/Frameworks/libhuskps4.dylib" -d prebuilt
+          extract="$RUNNER_TEMP/upstream-3.4-extract"
+          rm -rf "$extract"
+          unzip -q -o "$ipa" "Payload/Husk.app/android-system/*" "Payload/Husk.app/java-runtime/*" -d "$extract"
+          mv "$extract/Payload/Husk.app/android-system" prebuilt/android-system
+          mv "$extract/Payload/Husk.app/java-runtime" prebuilt/java-runtime
+          rm -rf "$extract" "$ipa"
+          ls -lh prebuilt/libhuskps4.dylib
+          du -sh prebuilt/android-system prebuilt/java-runtime
+
+      - name: Save prebuilt PS4 layer and runtime data
+        if: always() && steps.cache-prebuilt.outputs.cache-hit != 'true' && hashFiles('prebuilt/libhuskps4.dylib') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: prebuilt
+          key: ${{ steps.cache-prebuilt.outputs.cache-primary-key }}
 
       - name: Install dependencies
         env:
@@ -124,6 +162,17 @@ jobs:
           test -f scripts/package_ipa.sh
           chmod +x scripts/*.sh
 
+      - name: Stage prebuilt PS4 layer and runtime data
+        run: |
+          test -f prebuilt/libhuskps4.dylib
+          mkdir -p build/ios-arm64/lib
+          cp -f prebuilt/libhuskps4.dylib build/ios-arm64/lib/libhuskps4.dylib
+          rm -rf build/android-system build/java-runtime
+          cp -R prebuilt/android-system build/android-system
+          cp -R prebuilt/java-runtime build/java-runtime
+          ls -lh build/ios-arm64/lib/libhuskps4.dylib
+          du -sh build/android-system build/java-runtime
+
       - name: Build Husk IPA and TIPA
         run: |
           ./scripts/ci_build.sh build/Husk.ipa
@@ -136,14 +185,14 @@ jobs:
           key: ${{ steps.cache-sources.outputs.cache-primary-key }}
 
       - name: Save compiled third-party sources
-        if: success() && steps.cache-thirdparty.outputs.cache-hit != 'true'
+        if: always() && steps.cache-thirdparty.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: third_party/build
           key: ${{ steps.cache-thirdparty.outputs.cache-primary-key }}
 
       - name: Save staged iOS dependencies
-        if: success() && steps.cache-staged.outputs.cache-hit != 'true'
+        if: always() && steps.cache-staged.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |

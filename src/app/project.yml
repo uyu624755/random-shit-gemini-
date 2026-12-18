@@ -193,16 +193,27 @@ targets:
           # These two qcow2 files are tiny sparse seeds (64 MiB and 16 GiB
           # virtual). The app copies them into Documents on first launch; the
           # pre-booted snapshot later replaces the userdata seed in place.
+          #
+          # Generate them with qemu-img when it is installed. CI runs on Intel
+          # runners where Homebrew has no qemu bottle (building it from source
+          # takes hours), so fall back to the identical pre-generated seeds
+          # vendored in scripts/seeds/.
+          VARS_SEED="$BUILT_PRODUCTS_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/lineage-efi-vars-seed.fd"
+          VDB_SEED="$BUILT_PRODUCTS_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/lineage-vdb-seed.qcow2"
+          SEED_SRC="$SRCROOT/../../scripts/seeds"
+          rm -f "$VARS_SEED" "$VDB_SEED"
           QEMU_IMG="$(command -v qemu-img || true)"
-          if [ -z "$QEMU_IMG" ]; then
+          if [ -n "$QEMU_IMG" ]; then
+            "$QEMU_IMG" create -f qcow2 "$VARS_SEED" 64M
+            "$QEMU_IMG" create -f qcow2 "$VDB_SEED" 16G
+          elif [ -f "$SEED_SRC/lineage-efi-vars-seed.fd" ] && [ -f "$SEED_SRC/lineage-vdb-seed.qcow2" ]; then
+            cp "$SEED_SRC/lineage-efi-vars-seed.fd" "$VARS_SEED"
+            cp "$SEED_SRC/lineage-vdb-seed.qcow2" "$VDB_SEED"
+            echo "note: qemu-img not found; using vendored disk seeds from $SEED_SRC"
+          else
             echo "error: qemu-img is required to generate the firmware and userdata seeds" >&2
             exit 1
           fi
-          VARS_SEED="$BUILT_PRODUCTS_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/lineage-efi-vars-seed.fd"
-          VDB_SEED="$BUILT_PRODUCTS_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/lineage-vdb-seed.qcow2"
-          rm -f "$VARS_SEED" "$VDB_SEED"
-          "$QEMU_IMG" create -f qcow2 "$VARS_SEED" 64M
-          "$QEMU_IMG" create -f qcow2 "$VDB_SEED" 16G
 
           # The parts of Android's /system that apps on the translation layer read directly: CA certificates and the system
           # fonts (scripts/build_android_system.sh makes them from the Lineage image). Flutter apps need both.
