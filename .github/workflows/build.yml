@@ -35,51 +35,21 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Restore Homebrew download cache
-        id: cache-brew
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/Library/Caches/Homebrew
-          key: brew-${{ runner.os }}-${{ runner.arch }}-v1
-
-      - name: Restore fetched sources
-        id: cache-sources
-        uses: actions/cache/restore@v4
-        with:
-          path: third_party/sources
-          key: sources-${{ hashFiles('scripts/sources.sh', 'scripts/fetch_sources.sh') }}
-
-      - name: Restore compiled third-party sources
-        id: cache-thirdparty
-        uses: actions/cache/restore@v4
-        with:
-          path: third_party/build
-          key: thirdparty-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/sources.sh', 'scripts/build_ios.sh', 'scripts/build_angle_ios.sh', 'scripts/build_gpu_ios.sh', 'scripts/build_moltenvk_ios.sh', 'scripts/integrate_husk.sh', 'patches/**') }}
-
-      - name: Restore staged iOS dependencies
-        id: cache-staged
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            build/ios-arm64
-            build/stamps
-            guests/phase0
-          key: staged-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/sources.sh', 'scripts/build_ios.sh', 'scripts/build_angle_ios.sh', 'scripts/build_gpu_ios.sh', 'scripts/build_moltenvk_ios.sh', 'scripts/integrate_husk.sh', 'patches/**') }}
-
-      - name: Restore prebuilt PS4 layer and runtime data
+      - name: Restore prebuilt native stack, guest files and runtime data
         id: cache-prebuilt
         uses: actions/cache/restore@v4
         with:
           path: prebuilt
-          key: husk-prebuilt-upstream-3.4-v1
+          key: husk-prebuilt-upstream-3.4-v2
 
-      # libhuskps4.dylib is built from the private Bachata-S4/husk-fex trees
-      # (scripts/build_ps4_ios.sh), which are not available on CI. The upstream
-      # Husk 3.4 release IPA ships the same ABI-compatible module plus the
-      # prebuilt Android system files and Java runtime that the optional local
-      # scripts would otherwise produce. Download the release IPA once and cache
-      # the few needed pieces.
-      - name: Fetch prebuilt PS4 layer and runtime data
+      # The native stack in the upstream Husk 3.4 release IPA (QEMU, ANGLE, MoltenVK,
+      # libhuskps4) matches this fork's sources: the only source changes since 3.4
+      # are two Swift files. Building QEMU/ANGLE/MoltenVK from source on the Intel
+      # runner is unreliable (qemu-img unavailable, WebKit main needs WebGPU,
+      # libhuskps4 needs private trees), so extract the release binaries once and
+      # cache them. The guest kernel/firmware and Android/Java runtime come from
+      # the same working IPA. The fork's Swift app is still compiled here.
+      - name: Fetch prebuilt native stack, guest files and runtime data
         if: steps.cache-prebuilt.outputs.cache-hit != 'true'
         run: |
           ipa="$RUNNER_TEMP/upstream-Husk-3.4.ipa"
@@ -87,45 +57,39 @@ jobs:
             https://github.com/Leviidev/Husk/releases/download/3.4/Husk.ipa
           rm -rf prebuilt
           mkdir -p prebuilt
-          unzip -j -o "$ipa" "Payload/Husk.app/Frameworks/libhuskps4.dylib" -d prebuilt
+          unzip -j -o "$ipa" \
+            "Payload/Husk.app/Frameworks/libhuskps4.dylib" \
+            "Payload/Husk.app/Frameworks/libqemu-aarch64-softmmu.dylib" \
+            "Payload/Husk.app/Frameworks/libANGLE-shared.dylib" \
+            "Payload/Husk.app/vmlinuz-virt" \
+            "Payload/Husk.app/initramfs-virt" \
+            "Payload/Husk.app/edk2-aarch64-code.fd" \
+            -d prebuilt
           extract="$RUNNER_TEMP/upstream-3.4-extract"
           rm -rf "$extract"
-          unzip -q -o "$ipa" "Payload/Husk.app/android-system/*" "Payload/Husk.app/java-runtime/*" -d "$extract"
+          unzip -q -o "$ipa" \
+            "Payload/Husk.app/android-system/*" \
+            "Payload/Husk.app/java-runtime/*" \
+            "Payload/Husk.app/Frameworks/MoltenVK.framework/*" \
+            "Payload/Husk.app/pc-bios/*" \
+            -d "$extract"
           mv "$extract/Payload/Husk.app/android-system" prebuilt/android-system
           mv "$extract/Payload/Husk.app/java-runtime" prebuilt/java-runtime
+          mv "$extract/Payload/Husk.app/Frameworks/MoltenVK.framework" prebuilt/MoltenVK.framework
+          mv "$extract/Payload/Husk.app/pc-bios" prebuilt/pc-bios
           rm -rf "$extract" "$ipa"
-          ls -lh prebuilt/libhuskps4.dylib
-          du -sh prebuilt/android-system prebuilt/java-runtime
+          ls -lh prebuilt/libhuskps4.dylib prebuilt/libqemu-aarch64-softmmu.dylib prebuilt/libANGLE-shared.dylib
+          du -sh prebuilt/android-system prebuilt/java-runtime prebuilt/MoltenVK.framework prebuilt/pc-bios
 
-      - name: Save prebuilt PS4 layer and runtime data
+      - name: Save prebuilt native stack, guest files and runtime data
         if: always() && steps.cache-prebuilt.outputs.cache-hit != 'true' && hashFiles('prebuilt/libhuskps4.dylib') != ''
         uses: actions/cache/save@v4
         with:
           path: prebuilt
           key: ${{ steps.cache-prebuilt.outputs.cache-primary-key }}
 
-      - name: Install dependencies
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      - name: Install xcodegen
         run: |
-          # Homebrew no longer ships x86_64 bottles on the Intel runner, so a
-          # `brew install meson` rebuilds openssl/python from source (10+ min).
-          # Both macOS runner images already ship ninja, pkg-config and python3;
-          # install meson into a venv and xcodegen from its official universal
-          # release into $HOME/.local, avoiding Homebrew entirely.
-          export PATH="$HOME/.local/bin:$PATH"
-          if [ -d "$HOME/.local/meson-venv/bin" ]; then
-            export PATH="$HOME/.local/meson-venv/bin:$PATH"
-          fi
-
-          if ! command -v meson >/dev/null 2>&1 || ! command -v ninja >/dev/null 2>&1; then
-            python3 -m venv "$HOME/.local/meson-venv"
-            "$HOME/.local/meson-venv/bin/python" -m pip install --quiet --upgrade meson ninja
-            echo "$HOME/.local/meson-venv/bin" >> "$GITHUB_PATH"
-            export PATH="$HOME/.local/meson-venv/bin:$PATH"
-          fi
-
           if ! command -v xcodegen >/dev/null 2>&1; then
             tmp="$(mktemp -d)"
             curl -fL --retry 3 --retry-delay 5 -o "$tmp/xcodegen.zip" \
@@ -133,16 +97,9 @@ jobs:
             unzip -q "$tmp/xcodegen.zip" -d "$tmp"
             PREFIX="$HOME/.local" bash "$tmp/xcodegen/install.sh" "$HOME/.local"
             echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+            rm -rf "$tmp"
           fi
-
-          if ! command -v pkg-config >/dev/null 2>&1; then
-            brew install pkgconf
-          fi
-
-          echo "meson:    $(command -v meson || true) $(meson --version 2>/dev/null || true)"
-          echo "ninja:    $(command -v ninja || true) $(ninja --version 2>/dev/null || true)"
           echo "xcodegen: $(command -v xcodegen || true) $(xcodegen --version 2>/dev/null || true)"
-          echo "pkgconf:  $(command -v pkg-config || true) $(pkg-config --version 2>/dev/null || true)"
           echo "python3:  $(command -v python3 || true) $(python3 --version 2>/dev/null || true)"
 
       - name: Install Rust
@@ -156,57 +113,32 @@ jobs:
           workspaces: src/rppairing-ios -> target
           key: ${{ hashFiles('src/rppairing-ios/Cargo.lock', 'patches/**') }}
 
-      - name: Check source
+      - name: Stage prebuilt native libraries and guest files
         run: |
-          test -f scripts/ci_build.sh
-          test -f scripts/package_ipa.sh
-          chmod +x scripts/*.sh
-
-      - name: Stage prebuilt PS4 layer and runtime data
-        run: |
-          test -f prebuilt/libhuskps4.dylib
-          mkdir -p build/ios-arm64/lib
-          cp -f prebuilt/libhuskps4.dylib build/ios-arm64/lib/libhuskps4.dylib
+          set -eu
+          mkdir -p build/ios-arm64/lib build/ios-arm64/sysroot/lib \
+            build/android-system build/java-runtime guests/phase0 \
+            third_party/build/qemu-10.0.12-utm/pc-bios
+          cp -f prebuilt/libhuskps4.dylib prebuilt/libqemu-aarch64-softmmu.dylib build/ios-arm64/lib/
+          cp -f prebuilt/libANGLE-shared.dylib build/ios-arm64/sysroot/lib/
+          rm -rf build/ios-arm64/lib/MoltenVK.framework build/ios-arm64/lib/MoltenVK.xcframework
+          cp -R prebuilt/MoltenVK.framework build/ios-arm64/lib/
           rm -rf build/android-system build/java-runtime
           cp -R prebuilt/android-system build/android-system
           cp -R prebuilt/java-runtime build/java-runtime
-          ls -lh build/ios-arm64/lib/libhuskps4.dylib
-          du -sh build/android-system build/java-runtime
+          cp -f prebuilt/vmlinuz-virt prebuilt/initramfs-virt prebuilt/edk2-aarch64-code.fd guests/phase0/
+          cp -f prebuilt/pc-bios/efi-*.rom prebuilt/pc-bios/pxe-*.rom third_party/build/qemu-10.0.12-utm/pc-bios/
+          bzip2 -c prebuilt/edk2-aarch64-code.fd > third_party/build/qemu-10.0.12-utm/pc-bios/edk2-aarch64-code.fd.bz2
+          ls -lh build/ios-arm64/lib build/ios-arm64/sysroot/lib
+          du -sh build/android-system build/java-runtime guests/phase0 third_party/build/qemu-10.0.12-utm/pc-bios
 
       - name: Build Husk IPA and TIPA
         run: |
-          ./scripts/ci_build.sh build/Husk.ipa
-
-      - name: Save fetched sources
-        if: always() && steps.cache-sources.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: third_party/sources
-          key: ${{ steps.cache-sources.outputs.cache-primary-key }}
-
-      - name: Save compiled third-party sources
-        if: always() && steps.cache-thirdparty.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: third_party/build
-          key: ${{ steps.cache-thirdparty.outputs.cache-primary-key }}
-
-      - name: Save staged iOS dependencies
-        if: always() && steps.cache-staged.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            build/ios-arm64
-            build/stamps
-            guests/phase0
-          key: ${{ steps.cache-staged.outputs.cache-primary-key }}
-
-      - name: Save Homebrew download cache
-        if: always() && steps.cache-brew.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/Library/Caches/Homebrew
-          key: ${{ steps.cache-brew.outputs.cache-primary-key }}
+          set -eu
+          chmod +x scripts/*.sh
+          ./scripts/build_rppairing_ios.sh
+          ./scripts/package_ipa.sh build/Husk.ipa
+          ./scripts/package_ipa.sh --trollstore build/Husk.tipa
 
       - name: Upload IPA files
         uses: actions/upload-artifact@v4
