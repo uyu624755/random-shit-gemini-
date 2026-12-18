@@ -6,22 +6,22 @@ on:
       runner:
         description: 'macOS runner label'
         required: false
-        default: 'macos-26-intel'
+        default: 'macos-26'
         type: choice
         options:
+          - macos-26
+          - xcode-27
+          - macos-15
           - macos-26-intel
           - macos-15-intel
-          - macos-26
-          - macos-15
-          - xcode-27
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build Husk for iOS (${{ inputs.runner || 'macos-26-intel' }})
-    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    name: Build Husk for iOS (${{ inputs.runner || 'macos-26' }})
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 350
 
     steps:
@@ -71,10 +71,21 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: |
+          # Only install what the runner image does not already ship.
           # qemu is NOT installed here on purpose: qemu-img is only needed by
-          # the guest-image maintenance scripts, and Homebrew has no Intel
-          # bottle for it (it would build QEMU from source for an hour).
-          brew install meson ninja pkg-config python3 xcodegen
+          # the guest-image maintenance scripts, and Homebrew would compile it
+          # from source (no bottle on Intel x86_64, which Homebrew no longer
+          # supports). arm64 runners already ship ninja, pkg-config, python3
+          # and Rust, so only meson + xcodegen are normally installed here.
+          missing=()
+          command -v meson >/dev/null 2>&1 || missing+=(meson)
+          command -v ninja >/dev/null 2>&1 || missing+=(ninja)
+          command -v pkg-config >/dev/null 2>&1 || missing+=(pkgconf)
+          command -v python3 >/dev/null 2>&1 || missing+=(python3)
+          command -v xcodegen >/dev/null 2>&1 || missing+=(xcodegen)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            brew install "${missing[@]}"
+          fi
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
