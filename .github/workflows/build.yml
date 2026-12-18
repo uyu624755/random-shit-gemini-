@@ -1,0 +1,42 @@
+
+name: Build Husk IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          brew update
+          brew install meson ninja pkg-config xcodegen qemu
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Build Husk
+        run: |
+          chmod +x scripts/*.sh
+          ./scripts/ci_build.sh build/Husk.ipa
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Husk-IPA
+          path: |
+            build/
+          if-no-files-found: warn
+          retention-days: 7
